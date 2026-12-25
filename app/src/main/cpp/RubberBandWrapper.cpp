@@ -1,77 +1,125 @@
-// JNI wrapper around Rubber Band. Calls on one handle are serialised by the Kotlin class.
+// JNI wrapper around Signalsmith Stretch. The Kotlin names still say "RubberBand" so that no
+// Kotlin code has to change. Calls on one handle are serialised by the Kotlin class.
 #include <jni.h>
 #include <algorithm>
-#include <memory>
+#include <cmath>
 #include <vector>
-#include "rubberband/RubberBandStretcher.h"
-
-using RubberBand::RubberBandStretcher;
+#include "signalsmith-stretch.h"
 
 namespace {
 constexpr int kBlock = 1024;
+// Above this frequency peaks are not treated as pitched tones, which keeps cymbals and
+// consonants from sounding metallic.
+constexpr float kTonalityHz = 8000.f;
 
 struct Engine {
     const int channels;
-    RubberBandStretcher stretcher;
-    std::vector<std::vector<float>> planar;
-    std::vector<float*> ptrs;
-    std::vector<float> in, fifo;   // interleaved
-    size_t fifoRead = 0, discard = 0;
+    const float tonality; // as a fraction of the sample rate
+    signalsmith::stretch::SignalsmithStretch<float> stretch{1L};
+    std::vector<std::vector<float>> queue, out; // planar: waiting input, one block of output
+    std::vector<const float*> inPtrs;
+    std::vector<float*> outPtrs;
+    std::vector<float> in, fifo; // interleaved
+    size_t fifoRead = 0;
+    double ratio = 1.0; // output frames per input frame (1 / speed)
+    double due = 0.0;   // output frames owed for all input seen
+    double lead = 0.0;  // the part of due that is still inside the stretcher as look-ahead
+    long long made = 0; // output frames produced
     bool primed = false, finished = false;
 
     Engine(int rate, int ch)
-        : channels(ch),
-          stretcher(rate, ch,
-                    RubberBandStretcher::OptionProcessRealTime |
-                    RubberBandStretcher::OptionEngineFiner |
-                    RubberBandStretcher::OptionFormantPreserved |
-                    RubberBandStretcher::OptionPitchHighQuality |
-                    RubberBandStretcher::OptionTransientsMixed |
-                    RubberBandStretcher::OptionChannelsTogether),
-          planar(ch, std::vector<float>(kBlock)), ptrs(ch) {
-        for (int c = 0; c < ch; c++) ptrs[c] = planar[c].data();
-        stretcher.setMaxProcessSize(kBlock);
+        : channels(ch), tonality(kTonalityHz / static_cast<float>(rate)),
+          queue(ch), out(ch), inPtrs(ch), outPtrs(ch) {
+        // 120 ms blocks, 30 ms interval. The last argument spreads the FFT work over time,
+        // so the audio thread gets no CPU spikes.
+        stretch.presetDefault(ch, static_cast<float>(rate), true);
+        stretch.setFormantFactor(1.f, true); // keep formants where they are when pitch moves
+        stretch.setFormantBase(0.f);         // detect the fundamental automatically
         fifo.reserve(static_cast<size_t>(ch) * 32768);
     }
 
-    void drain() {
-        int available;
-        while ((available = stretcher.available()) > 0) {
-            size_t got = stretcher.retrieve(ptrs.data(), std::min(available, kBlock));
-            if (got == 0) break;
-            size_t skip = std::min(discard, got);
-            discard -= skip;
-            for (size_t f = skip; f < got; f++)
-                for (int c = 0; c < channels; c++) fifo.push_back(planar[c][f]);
+    void setPitch(double scale) {
+        stretch.setTransposeSemitones(static_cast<float>(12.0 * std::log2(scale)), tonality);
+    }
+
+    float** outputFor(int frames) {
+        for (int c = 0; c < channels; c++) {
+            out[c].resize(std::max(frames, 1));
+            outPtrs[c] = out[c].data();
+        }
+        return outPtrs.data();
+    }
+
+    void keep(int frames) {
+        for (int f = 0; f < frames; f++)
+            for (int c = 0; c < channels; c++) fifo.push_back(out[c][f]);
+        made += frames;
+    }
+
+    // Look-ahead needed before the first output lines up with the first input frame.
+    int lookAhead() const { return stretch.outputSeekLength(static_cast<float>(1.0 / ratio)); }
+
+    void prime(int frames) {
+        stretch.outputSeek(queue, frames);
+        for (auto& q : queue) q.erase(q.begin(), q.begin() + frames);
+        primed = true;
+    }
+
+    // Runs everything queued through the stretcher, once there is enough to start.
+    void run() {
+        if (!primed) {
+            const int need = lookAhead();
+            if (static_cast<int>(queue[0].size()) < need) return;
+            prime(need);
+            lead = need * ratio;
+            due = lead;
+        }
+        const int total = static_cast<int>(queue[0].size());
+        for (int done = 0; done < total;) {
+            const int n = std::min(total - done, kBlock);
+            for (int c = 0; c < channels; c++) inPtrs[c] = queue[c].data() + done;
+            due += n * ratio;
+            const int m = static_cast<int>(std::max(0LL, std::llround(due - lead) - made));
+            stretch.process(inPtrs.data(), n, outputFor(m), m);
+            keep(m);
+            done += n;
+        }
+        for (auto& q : queue) q.clear();
+    }
+
+    void add(const float* source, int frames) {
+        for (int c = 0; c < channels; c++)
+            for (int f = 0; f < frames; f++) queue[c].push_back(source[f * channels + c]);
+        run();
+    }
+
+    // End of stream: everything still owed comes out.
+    void finish() {
+        finished = true;
+        if (!primed) {
+            const int have = static_cast<int>(queue[0].size());
+            if (have == 0) return;
+            // Shorter than the look-ahead: pad with silence, but owe only the real input.
+            const int need = std::max(lookAhead(), have);
+            for (auto& q : queue) q.resize(need, 0.f);
+            prime(need);
+            for (auto& q : queue) q.clear();
+            due = have * ratio;
+        }
+        const int rest = static_cast<int>(std::max(0LL, std::llround(due) - made));
+        if (rest > 0) {
+            stretch.flush(outputFor(rest), rest, static_cast<float>(1.0 / ratio));
+            keep(rest);
         }
     }
 
-    // source == nullptr feeds silence.
-    void feed(const float* source, int frames, bool final) {
-        int done = 0;
-        do {
-            int n = std::min(frames - done, kBlock);
-            for (int c = 0; c < channels; c++)
-                for (int f = 0; f < n; f++)
-                    planar[c][f] = source ? source[(done + f) * channels + c] : 0.f;
-            done += n;
-            stretcher.process(ptrs.data(), n, final && done == frames);
-            drain();
-        } while (done < frames);
-    }
-
-    // Start padding and delay trimming, so output lines up with input. Ratios must be set first.
-    void prime() {
-        primed = true;
-        int pad = static_cast<int>(stretcher.getPreferredStartPad());
-        discard = stretcher.getStartDelay();
-        if (pad > 0) feed(nullptr, pad, false);
-    }
-
     void reset() {
-        stretcher.reset();
+        stretch.reset();
+        for (auto& q : queue) q.clear();
         fifo.clear();
-        fifoRead = discard = 0;
+        fifoRead = 0;
+        due = lead = 0.0;
+        made = 0;
         primed = finished = false;
     }
 };
@@ -87,12 +135,16 @@ JNI_FN(jlong, create)(JNIEnv*, jobject, jint sampleRate, jint channels) {
     catch (...) { return 0; }
 }
 
+// Speed only. The ratio is output length / input length.
 JNI_FN(void, setTimeRatio)(JNIEnv*, jobject, jlong handle, jdouble ratio) {
-    if (handle && ratio > 0) engine(handle)->stretcher.setTimeRatio(ratio);
+    if (handle && ratio > 0) engine(handle)->ratio = std::min(std::max<double>(ratio, 0.1), 10.0);
 }
 
+// Pitch only.
 JNI_FN(void, setPitchScale)(JNIEnv*, jobject, jlong handle, jdouble scale) {
-    if (handle && scale > 0) engine(handle)->stretcher.setPitchScale(scale);
+    if (!handle || !(scale > 0)) return;
+    try { engine(handle)->setPitch(scale); }
+    catch (...) {}
 }
 
 // Returns frames written, or -1 on error. A full output means more may be waiting: call with 0 frames.
@@ -103,14 +155,14 @@ JNI_FN(jint, process)(JNIEnv* env, jobject, jlong handle, jfloatArray input, jin
     const jlong ch = e->channels;
     if (frames * ch > env->GetArrayLength(input) || maxFrames * ch > env->GetArrayLength(output)) return -1;
     try {
-        if (!e->finished && (frames > 0 || final)) {
-            if (!e->primed) e->prime();
-            e->in.resize(frames * ch);
-            if (frames > 0) env->GetFloatArrayRegion(input, 0, static_cast<jsize>(frames * ch), e->in.data());
-            e->feed(e->in.data(), frames, final);
-            if (final) e->finished = true;
+        if (!e->finished) {
+            if (frames > 0) {
+                e->in.resize(frames * ch);
+                env->GetFloatArrayRegion(input, 0, static_cast<jsize>(frames * ch), e->in.data());
+                e->add(e->in.data(), frames);
+            }
+            if (final) e->finish();
         }
-        if (e->finished) e->drain();
         size_t n = std::min<size_t>(maxFrames, (e->fifo.size() - e->fifoRead) / ch);
         if (n > 0) env->SetFloatArrayRegion(output, 0, static_cast<jsize>(n * ch), e->fifo.data() + e->fifoRead);
         e->fifoRead += n * ch;
@@ -129,7 +181,9 @@ JNI_FN(jint, process)(JNIEnv* env, jobject, jlong handle, jfloatArray input, jin
 }
 
 JNI_FN(void, reset)(JNIEnv*, jobject, jlong handle) {
-    if (handle) engine(handle)->reset();
+    if (!handle) return;
+    try { engine(handle)->reset(); }
+    catch (...) {}
 }
 
 JNI_FN(void, destroy)(JNIEnv*, jobject, jlong handle) {
