@@ -208,9 +208,11 @@ object Audio {
   private var pendingGap: Runnable? = null
   var announcePlay = false
   private var resume: Runnable? = null
+  private var gapWake: PowerManager.WakeLock? = null
   fun cancelGap() {
     pendingGap?.let { handler.removeCallbacks(it) }; pendingGap = null
     resume?.let { handler.removeCallbacks(it) }; gap = false
+    gapWake?.let { if (it.isHeld) it.release() }
   }
   fun playerOrNull(): ExoPlayer? = instance
   fun describe(e: PlaybackException): String {
@@ -363,9 +365,9 @@ object Audio {
     }
     applyTransition()
     // Keeps the CPU awake through the silent gap, when the player holds no wake lock.
-    val wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "player:gap")
-    wake.setReferenceCounted(false)
-    fun startGap() { gap = true; wake.acquire(3000); h.postDelayed(resume, 1500) }
+    gapWake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "player:gap")
+      .apply { setReferenceCounted(false) }
+    fun startGap() { gap = true; gapWake?.acquire(3000); h.postDelayed(resume, 1500) }
     loadDevice(app)
     player.addListener(object : Player.Listener {
       override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {

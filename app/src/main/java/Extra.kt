@@ -157,11 +157,11 @@ private fun find(c: Context, songs: List<Song>, uri: Uri): Song? {
 }
 
 /** A text field with OK and Cancel. A blank name is not accepted. */
-@Composable fun NameDialog(title: String, initial: String, cancel: () -> Unit, error: String = "", done: (String) -> Unit) {
+@Composable fun NameDialog(title: String, initial: String, cancel: () -> Unit, error: String = "", onValueChange: () -> Unit = {}, done: (String) -> Unit) {
   var name by remember { mutableStateOf(initial) }
   AlertDialog(onDismissRequest = cancel, title = { Text(title) },
     text = { Column {
-      OutlinedTextField(name, { name = it }, label = { Text(tr(R.string.name)) }, singleLine = true)
+      OutlinedTextField(name, { name = it; onValueChange() }, label = { Text(tr(R.string.name)) }, singleLine = true)
       if (error.isNotEmpty()) Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     } },
     confirmButton = { Btn(tr(R.string.ok)) { if (name.isNotBlank()) done(name.trim()) } },
@@ -193,7 +193,7 @@ private fun find(c: Context, songs: List<Song>, uri: Uri): Song? {
     }
   }
   renaming?.let { old ->
-    NameDialog(tr(R.string.rename_title), old, { renaming = null }, error) { new ->
+    NameDialog(tr(R.string.rename_title), old, { renaming = null }, error, onValueChange = { error = "" }) { new ->
       val o = json("lists")
       if (new != old && o.has(new)) error = tr(R.string.exists, new)
       else {

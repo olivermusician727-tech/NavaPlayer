@@ -23,9 +23,10 @@ struct Engine {
         : channels(ch),
           stretcher(rate, ch,
                     RubberBandStretcher::OptionProcessRealTime |
-                    RubberBandStretcher::OptionPitchHighConsistency |
-                    RubberBandStretcher::OptionWindowStandard |
-                    RubberBandStretcher::OptionTransientsCrisp),
+                    RubberBandStretcher::OptionEngineFiner |
+                    RubberBandStretcher::OptionFormantPreserved |
+                    RubberBandStretcher::OptionPitchHighQuality |
+                    RubberBandStretcher::OptionTransientsMixed),
           planar(ch, std::vector<float>(kBlock)), ptrs(ch) {
         for (int c = 0; c < ch; c++) ptrs[c] = planar[c].data();
         stretcher.setMaxProcessSize(kBlock);
