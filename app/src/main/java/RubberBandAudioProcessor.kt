@@ -13,6 +13,7 @@ internal object RubberBandNative {
   external fun create(sampleRate: Int, channels: Int): Long
   external fun setTimeRatio(handle: Long, ratio: Double)
   external fun setPitchScale(handle: Long, scale: Double)
+  external fun setFormantPreservation(handle: Long, enable: Boolean)
   external fun process(handle: Long, input: FloatArray, numFrames: Int, output: FloatArray, maxOutputFrames: Int, final: Boolean): Int
   external fun reset(handle: Long)
   external fun destroy(handle: Long)
@@ -29,6 +30,7 @@ internal class Stretcher private constructor(private var handle: Long) {
   }
   @Synchronized fun setTimeRatio(r: Double) { if (handle != 0L) RubberBandNative.setTimeRatio(handle, r) }
   @Synchronized fun setPitchScale(s: Double) { if (handle != 0L) RubberBandNative.setPitchScale(handle, s) }
+  @Synchronized fun setFormantPreservation(on: Boolean) { if (handle != 0L) RubberBandNative.setFormantPreservation(handle, on) }
   @Synchronized fun process(input: FloatArray, frames: Int, output: FloatArray, max: Int, final: Boolean): Int =
     if (handle != 0L) RubberBandNative.process(handle, input, frames, output, max, final) else -1
   @Synchronized fun reset() { if (handle != 0L) RubberBandNative.reset(handle) }
@@ -42,6 +44,8 @@ internal class Stretcher private constructor(private var handle: Long) {
 class RubberBandAudioProcessor : BaseAudioProcessor() {
   @Volatile var speed = 1f
   @Volatile var pitch = 1f
+  @Volatile var preserveFormants = false
+  private var appliedFormants = false
 
   private var stretcher: Stretcher? = null
   private var builtRate = 0
@@ -91,6 +95,8 @@ class RubberBandAudioProcessor : BaseAudioProcessor() {
     val s = speed; val p = pitch
     if (s != appliedSpeed) { st.setTimeRatio(1.0 / s); mark(s); appliedSpeed = s }
     if (p != appliedPitch) { st.setPitchScale(p.toDouble()); appliedPitch = p }
+    val f = preserveFormants
+    if (f != appliedFormants) { st.setFormantPreservation(f); appliedFormants = f }
   }
 
   override fun queueInput(inputBuffer: ByteBuffer) {
@@ -102,6 +108,7 @@ class RubberBandAudioProcessor : BaseAudioProcessor() {
       if (stretcher == null) stretcher = Stretcher.open(inputAudioFormat.sampleRate, n)
       stretcher?.let {
         it.reset(); it.setTimeRatio(1.0); it.setPitchScale(1.0)
+        appliedFormants = preserveFormants; it.setFormantPreservation(appliedFormants)
         engaged = true
       }
     }

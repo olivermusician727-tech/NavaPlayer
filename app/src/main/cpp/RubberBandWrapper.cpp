@@ -22,6 +22,7 @@ struct Engine {
     double lead = 0.0;  // the part of due that is still inside the stretcher as look-ahead
     long long made = 0; // output frames produced
     bool primed = false, finished = false;
+    bool preserveFormants = false;
 
     Engine(int rate, int ch)
         : channels(ch), queue(ch), out(ch), inPtrs(ch), outPtrs(ch) {
@@ -32,6 +33,13 @@ struct Engine {
 
     void setPitch(double scale) {
         stretch.setTransposeSemitones(static_cast<float>(12.0 * std::log2(scale)));
+    }
+
+    // Off is the clean default: automatic formant detection turns mixed speech and music raspy.
+    void setFormants(bool enable) {
+        preserveFormants = enable;
+        stretch.setFormantFactor(1.f, enable);
+        if (enable) stretch.setFormantBase(0.f); // detect the fundamental
     }
 
     float** outputFor(int frames) {
@@ -136,6 +144,13 @@ JNI_FN(void, setTimeRatio)(JNIEnv*, jobject, jlong handle, jdouble ratio) {
 JNI_FN(void, setPitchScale)(JNIEnv*, jobject, jlong handle, jdouble scale) {
     if (!handle || !(scale > 0)) return;
     try { engine(handle)->setPitch(scale); }
+    catch (...) {}
+}
+
+// The pitch setting is separate inside the library and stays as it is.
+JNI_FN(void, setFormantPreservation)(JNIEnv*, jobject, jlong handle, jboolean enable) {
+    if (!handle) return;
+    try { engine(handle)->setFormants(enable); }
     catch (...) {}
 }
 

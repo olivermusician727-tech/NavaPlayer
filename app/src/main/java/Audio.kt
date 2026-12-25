@@ -192,6 +192,12 @@ object Audio {
     private set
   var pitch by mutableStateOf(1f)
     private set
+  var preserveFormants by mutableStateOf(false)
+    private set
+  fun useFormants(on: Boolean) {
+    preserveFormants = on; rubberBandProcessor.preserveFormants = on; Crossfade.setFormants(on)
+    prefs.edit().putBoolean("preserveFormants", on).apply()
+  }
   fun setSpeedPitch(speed: Float, pitch: Float) {
     this.speed = speed.coerceIn(0.5f, 1.5f); this.pitch = pitch.coerceIn(0.5f, 1.5f)
     rubberBandProcessor.speed = this.speed; rubberBandProcessor.pitch = this.pitch
@@ -344,6 +350,7 @@ object Audio {
       .setWakeMode(C.WAKE_MODE_LOCAL).build()
     instance = player
     setSpeedPitch(prefs.getFloat("speed", 1f), prefs.getFloat("pitch", 1f))
+    useFormants(prefs.getBoolean("preserveFormants", false))
     val h = handler
     val resume = Runnable { gap = false; player.play() }
     this.resume = resume

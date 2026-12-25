@@ -112,8 +112,12 @@ class MainActivity : ComponentActivity() {
     val parent = mapOf("tags" to "main", "lists" to "menu", "settings" to "menu", "tools" to "menu", "calls" to "settings", "headphone" to "settings", "playback" to "settings", "tts" to "settings", "device" to "playback", "norm" to "playback",
       "step" to "playback", "buttons" to "playback", "transition" to "playback", "balance" to "fx", "playlist_control" to "settings", "help" to "menu")
     var marked by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(screen) { if (screen != "lists") marked = null }
-    fun back() { if (screen == "lists" && marked != null) marked = null else screen = parent[screen] ?: "main" }
+    LaunchedEffect(screen) { if (screen != "lists") marked = null; if (screen != "files") FileState.selected = emptySet() }
+    fun back() {
+      if (screen == "files" && FileState.selected.isNotEmpty()) FileState.clearSelection(::say)
+      else if (screen == "lists" && marked != null) marked = null
+      else screen = parent[screen] ?: "main"
+    }
     BackHandler(screen != "main") { back() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
       StatusLine({ status }) { status = "" }
@@ -165,7 +169,7 @@ class MainActivity : ComponentActivity() {
             Text(tr(R.string.tag_bitrate, f?.bitrate?.takeIf { it > 0 }?.let { tr(R.string.kbps, it / 1000) } ?: tr(R.string.unknown)), row)
             Text(tr(R.string.tag_rate, f?.sampleRate?.takeIf { it > 0 }?.let { tr(R.string.hz, it) } ?: tr(R.string.unknown)), row)
           }
-          "files" -> Browser { uris, i ->
+          "files" -> Browser(resumes, ::say) { uris, i ->
             Audio.load(uris, i, true)
             screen = "main"
           }
@@ -234,23 +238,37 @@ class MainActivity : ComponentActivity() {
               Btn(tr(R.string.reset), Modifier.weight(1f)) { repeat(12) { set(it, 0f) }; say(tr(R.string.eq_reset)) }
             }
           }
-          "ps" -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          "ps" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             fun set(speed: Float, pitch: Float) { Audio.setSpeedPitch(speed, pitch); tick++ }
             for (isPitch in listOf(false, true)) key(isPitch) { Column(Modifier.weight(1f)) {
               val pp = PlaybackParameters(Audio.speed, Audio.pitch); val name = if (isPitch) tr(R.string.pitch) else tr(R.string.speed)
-              val pct = ((if (isPitch) pp.pitch else pp.speed) * 100).roundToInt()
+              // Percent with two decimals, so that quarter steps survive.
+              val pct = ((if (isPitch) pp.pitch else pp.speed) * 10000).roundToInt() / 100f
               var drag by remember { mutableStateOf<Float?>(null) }
-              val value = drag ?: pct.toFloat()
-              val x = value.roundToInt()
-              val shown = if (!isPitch) "$x%" else if (x > 100) "+${x-100}%" else "${x-100}%"
-              fun spoken(v: Int) = if (!isPitch) "$v" else if (v > 100) tr(R.string.plus_n, v-100) else if (v < 100) tr(R.string.minus_n, 100-v) else "0"
-              fun put(x: Int) { val f = x.coerceIn(50, 150) / 100f; if (isPitch) set(pp.speed, f) else set(f, pp.pitch) }
+              val value = drag ?: pct
+              val x = drag?.roundToInt()?.toFloat() ?: pct // the slider itself moves in whole percents
+              val shown = if (!isPitch) "${decimal(x)}%" else (if (x > 100) "+" else "") + "${decimal(x - 100)}%"
+              fun spoken(v: Float) = if (!isPitch) decimal(v) else if (v > 100) tr(R.string.plus_n, decimal(v - 100)) else if (v < 100) tr(R.string.minus_n, decimal(100 - v)) else decimal(0f)
+              fun put(x: Float) { val f = x.coerceIn(50f, 150f) / 100f; if (isPitch) set(pp.speed, f) else set(f, pp.pitch) }
+              fun step(by: Float) { val next = (pct + by).coerceIn(50f, 150f); put(next); say(tr(R.string.name_percent, name, spoken(next))) }
               Text("$name: $shown", Modifier.semantics { contentDescription = tr(R.string.name_percent, name, spoken(x)) })
-              Btn(tr(R.string.minus_one, name), shown = "-1%") { put(pct-1); say(tr(R.string.name_percent, name, spoken((pct-1).coerceIn(50, 150)))) }
-              Slide(name, tr(R.string.percent_of, spoken(x)), value, 50f..150f, done = { drag?.let { put(it.roundToInt()) }; drag = null }) { drag = it }
-              Btn(tr(R.string.plus_one, name), shown = "+1%") { put(pct+1); say(tr(R.string.name_percent, name, spoken((pct+1).coerceIn(50, 150)))) }
-              Btn(if (isPitch) tr(R.string.reset_pitch) else tr(R.string.reset_speed), if (isPitch) Modifier.align(Alignment.End).padding(end = 4.dp) else Modifier, shown = tr(R.string.reset)) { put(100); say(tr(R.string.was_reset, name)) }
+              Btn(tr(R.string.minus_one, name), shown = "-1%") { step(-1f) }
+              Slide(name, tr(R.string.percent_of, spoken(x)), value, 50f..150f, done = { drag?.let { put(it.roundToInt().toFloat()) }; drag = null }) { drag = it }
+              Btn(tr(R.string.plus_one, name), shown = "+1%") { step(1f) }
+              if (isPitch) Row {
+                Btn(tr(R.string.minus_fine, name, decimal(0.25f)), Modifier.weight(1f), shown = "-${decimal(0.25f)}%") { step(-0.25f) }
+                Btn(tr(R.string.plus_fine, name, decimal(0.25f)), Modifier.weight(1f), shown = "+${decimal(0.25f)}%") { step(0.25f) }
+              }
+              Btn(if (isPitch) tr(R.string.reset_pitch) else tr(R.string.reset_speed), if (isPitch) Modifier.align(Alignment.End).padding(end = 4.dp) else Modifier, shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
             } }
+            }
+            val formants = tr(R.string.preserve_formants, tr(if (Audio.preserveFormants) R.string.on else R.string.off))
+            Btn(formants, Modifier.fillMaxWidth()) {
+              val on = !Audio.preserveFormants
+              Audio.useFormants(on)
+              say(tr(R.string.preserve_formants, tr(if (on) R.string.on else R.string.off)))
+            }
           }
           else -> {
             val d = Audio.dsp; var open by remember { mutableStateOf(false) }
@@ -375,5 +393,8 @@ fun Modifier.asButton(label: String, hold: (() -> Unit)? = null, press: () -> Un
 
 @Composable fun Slide(label: String, state: String, v: Float, range: ClosedFloatingPointRange<Float>, done: (() -> Unit)? = null, steps: Int = 0, set: (Float) -> Unit) =
   Slider(v, set, Modifier.semantics { contentDescription = label; stateDescription = state }, valueRange = range, steps = steps, onValueChangeFinished = done)
+
+/** Up to two decimals, in the digits of the phone language. */
+fun decimal(v: Float): String = java.text.DecimalFormat("0.##").format(v.toDouble())
 
 fun time(ms: Long): String { val s = ms.coerceAtLeast(0) / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60) }

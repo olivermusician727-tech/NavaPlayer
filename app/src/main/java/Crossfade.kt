@@ -60,7 +60,7 @@ object Crossfade {
     val m = Audio.dsp
     dsp.eqOn = m.eqOn; dsp.gains = m.gains.copyOf(); dsp.target = m.target; dsp.smooth = m.smooth
     dsp.fxOn = m.fxOn; dsp.mix = m.mix; dsp.room = m.room; dsp.bass = m.bass; dsp.width = m.width; dsp.balance = m.balance
-    stretch.speed = Audio.speed; stretch.pitch = Audio.pitch
+    stretch.speed = Audio.speed; stretch.pitch = Audio.pitch; stretch.preserveFormants = Audio.preserveFormants
     loadDevice(c, s)
     item = track; start = from; length = len
     s.volume = 0f; s.playWhenReady = false
@@ -84,6 +84,8 @@ object Crossfade {
     if (t >= 1f || s.playbackState == Player.STATE_ENDED || s.playbackState == Player.STATE_IDLE) cancel()
     else s.volume = (1f - t.coerceAtLeast(0f)) * Audio.duck
   }
+
+  fun setFormants(on: Boolean) { stretch.preserveFormants = on }
 
   /** Silences and idles the spare, and restores the main volume. */
   fun cancel() {

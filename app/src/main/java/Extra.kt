@@ -30,10 +30,10 @@ fun store(key: String, o: JSONObject) = Audio.prefs.edit().putString(key, o.toSt
 fun JSONObject.sortedNames() = keys().asSequence().toList().sorted()
 fun playlist(name: String): List<Uri> = json("lists").optJSONArray(name)?.let { a -> List(a.length()) { Uri.parse(a.optString(it)) } } ?: emptyList()
 
-private class Song(val uri: Uri, val path: String)
-private fun natural(s: String) = s.lowercase().replace(Regex("\\d+")) { val t = it.value.trimStart('0'); t.length.toString().padStart(6, '0') + t }
-private fun volume(path: String) = path.split('/').let { it.take(if (it.getOrNull(2) == "emulated") 4 else 3).joinToString("/") }
-private fun query(c: Context): List<Song> {
+class Song(val uri: Uri, val path: String)
+fun natural(s: String) = s.lowercase().replace(Regex("\\d+")) { val t = it.value.trimStart('0'); t.length.toString().padStart(6, '0') + t }
+fun volume(path: String) = path.split('/').let { it.take(if (it.getOrNull(2) == "emulated") 4 else 3).joinToString("/") }
+fun query(c: Context): List<Song> {
   val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
   val list = mutableListOf<Song>()
   val new = Build.VERSION.SDK_INT >= 29
@@ -97,53 +97,6 @@ private fun find(c: Context, songs: List<Song>, uri: Uri): Song? {
   val named = songs.filter { it.path.substringAfterLast('/') == name }
   if (size < 0) return named.singleOrNull()
   return named.singleOrNull { s -> runCatching { c.contentResolver.openAssetFileDescriptor(s.uri, "r")?.use { it.length } }.getOrNull() == size }
-}
-
-@Composable fun Browser(play: (List<Uri>, Int) -> Unit) {
-  val c = LocalContext.current
-  val perm = audioPermission()
-  var ok by remember { mutableStateOf(c.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) }
-  val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok = it }
-  LaunchedEffect(Unit) { if (!ok) ask.launch(perm) }
-  if (!ok) {
-    Btn(tr(R.string.allow_audio)) { ask.launch(perm) }
-    // Android 11 stops showing the prompt after two refusals.
-    Btn(tr(R.string.app_settings)) { c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}"))) }
-    return
-  }
-  var refresh by remember { mutableIntStateOf(0) }
-  var path by remember { mutableStateOf<String?>(null) }
-  var restored by remember { mutableStateOf(false) }
-  val songs by produceState<List<Song>?>(null, refresh) {
-    val found = withContext(Dispatchers.IO) { query(c) }
-    // Set the folder before publishing the list, so the storage root never flashes first.
-    if (!restored) {
-      path = Audio.prefs.getString("lastFolder", null)?.takeIf { dir -> found.any { it.path.startsWith("$dir/") } }
-      restored = true
-    }
-    value = found
-  }
-  val all = songs ?: run { Text(tr(R.string.loading)); return }
-  val here = path
-  val roots = remember(all) { all.map { volume(it.path) }.distinct().sorted() }
-  fun up() { path = here?.takeIf { it !in roots }?.substringBeforeLast('/') }
-  BackHandler(here != null) { up() }
-  val under = remember(all, here) { if (here == null) emptyList() else all.filter { it.path.startsWith("$here/") } }
-  val folders = remember(all, here) {
-    if (here == null) roots else under.map { it.path.removePrefix("$here/") }.filter { '/' in it }.map { "$here/" + it.substringBefore('/') }.distinct().sortedBy(::natural)
-  }
-  val files = remember(all, here) { under.filter { '/' !in it.path.removePrefix("$here/") }.sortedBy { natural(it.path) } }
-  fun title(p: String) = if (p == "/storage/emulated/0") tr(R.string.internal) else p.substringAfterLast('/')
-  Text(here?.let(::title) ?: tr(R.string.storage), Modifier.semantics { heading() })
-  if (here != null) Btn(tr(R.string.parent), Modifier.fillMaxWidth()) { up() }
-  Btn(tr(R.string.refresh)) { refresh++ }
-  if (all.isEmpty()) Text(tr(R.string.no_audio))
-  key(here) {
-    LazyColumn {
-      items(folders, key = { it }) { f -> Btn(title(f), Modifier.fillMaxWidth(), shown = "📁 ${title(f)}") { path = f } }
-      itemsIndexed(files, key = { _, s -> s.uri.toString() }) { i, s -> Btn(title(s.path), Modifier.fillMaxWidth()) { Audio.prefs.edit().putString("lastFolder", here).apply(); play(files.map { it.uri }, i) } }
-    }
-  }
 }
 
 @Composable fun Choices(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
