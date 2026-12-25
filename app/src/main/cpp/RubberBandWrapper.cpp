@@ -26,7 +26,8 @@ struct Engine {
                     RubberBandStretcher::OptionEngineFiner |
                     RubberBandStretcher::OptionFormantPreserved |
                     RubberBandStretcher::OptionPitchHighQuality |
-                    RubberBandStretcher::OptionTransientsMixed),
+                    RubberBandStretcher::OptionTransientsMixed |
+                    RubberBandStretcher::OptionChannelsTogether),
           planar(ch, std::vector<float>(kBlock)), ptrs(ch) {
         for (int c = 0; c < ch; c++) ptrs[c] = planar[c].data();
         stretcher.setMaxProcessSize(kBlock);
