@@ -8,13 +8,9 @@
 
 namespace {
 constexpr int kBlock = 1024;
-// Above this frequency peaks are not treated as pitched tones, which keeps cymbals and
-// consonants from sounding metallic.
-constexpr float kTonalityHz = 8000.f;
 
 struct Engine {
     const int channels;
-    const float tonality; // as a fraction of the sample rate
     signalsmith::stretch::SignalsmithStretch<float> stretch{1L};
     std::vector<std::vector<float>> queue, out; // planar: waiting input, one block of output
     std::vector<const float*> inPtrs;
@@ -28,18 +24,14 @@ struct Engine {
     bool primed = false, finished = false;
 
     Engine(int rate, int ch)
-        : channels(ch), tonality(kTonalityHz / static_cast<float>(rate)),
-          queue(ch), out(ch), inPtrs(ch), outPtrs(ch) {
-        // 120 ms blocks, 30 ms interval. The last argument spreads the FFT work over time,
-        // so the audio thread gets no CPU spikes.
-        stretch.presetDefault(ch, static_cast<float>(rate), true);
-        stretch.setFormantFactor(1.f, true); // keep formants where they are when pitch moves
-        stretch.setFormantBase(0.f);         // detect the fundamental automatically
+        : channels(ch), queue(ch), out(ch), inPtrs(ch), outPtrs(ch) {
+        // 120 ms blocks, 30 ms interval, no split computation.
+        stretch.presetDefault(ch, static_cast<float>(rate), false);
         fifo.reserve(static_cast<size_t>(ch) * 32768);
     }
 
     void setPitch(double scale) {
-        stretch.setTransposeSemitones(static_cast<float>(12.0 * std::log2(scale)), tonality);
+        stretch.setTransposeSemitones(static_cast<float>(12.0 * std::log2(scale)));
     }
 
     float** outputFor(int frames) {
