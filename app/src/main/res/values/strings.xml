@@ -290,5 +290,10 @@
   <string name="prop_contents">Files: %1$d, folders: %2$d</string>
   <string name="minus_fine">%1$s minus %2$s percent</string>
   <string name="plus_fine">%1$s plus %2$s percent</string>
-  <string name="preserve_formants">Preserve formants (speech only): %1$s</string>
+  <string name="tuning_on">Tuning mode, on</string>
+  <string name="tuning_off">Tuning mode, off</string>
+  <string name="speech_on">Speech formant mode, on</string>
+  <string name="speech_off">Speech formant mode, off</string>
+  <string name="tune_short">Tune</string>
+  <string name="speech_short">Speech</string>
 </resources>

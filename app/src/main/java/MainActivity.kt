@@ -241,7 +241,8 @@ class MainActivity : ComponentActivity() {
           "ps" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             fun set(speed: Float, pitch: Float) { Audio.setSpeedPitch(speed, pitch); tick++ }
-            for (isPitch in listOf(false, true)) key(isPitch) { Column(Modifier.weight(1f)) {
+            var tuning by remember { mutableStateOf(Audio.prefs.getBoolean("tuningMode", false)) }
+            for (isPitch in listOf(false, true)) key(isPitch) { Column(Modifier.weight(if (isPitch) 1.5f else 1f)) {
               val pp = PlaybackParameters(Audio.speed, Audio.pitch); val name = if (isPitch) tr(R.string.pitch) else tr(R.string.speed)
               // Percent with two decimals, so that quarter steps survive.
               val pct = ((if (isPitch) pp.pitch else pp.speed) * 10000).roundToInt() / 100f
@@ -251,23 +252,34 @@ class MainActivity : ComponentActivity() {
               val shown = if (!isPitch) "${decimal(x)}%" else (if (x > 100) "+" else "") + "${decimal(x - 100)}%"
               fun spoken(v: Float) = if (!isPitch) decimal(v) else if (v > 100) tr(R.string.plus_n, decimal(v - 100)) else if (v < 100) tr(R.string.minus_n, decimal(100 - v)) else decimal(0f)
               fun put(x: Float) { val f = x.coerceIn(50f, 150f) / 100f; if (isPitch) set(pp.speed, f) else set(f, pp.pitch) }
-              fun step(by: Float) { val next = (pct + by).coerceIn(50f, 150f); put(next); say(tr(R.string.name_percent, name, spoken(next))) }
-              Text("$name: $shown", Modifier.semantics { contentDescription = tr(R.string.name_percent, name, spoken(x)) })
-              Btn(tr(R.string.minus_one, name), shown = "-1%") { step(-1f) }
-              Slide(name, tr(R.string.percent_of, spoken(x)), value, 50f..150f, done = { drag?.let { put(it.roundToInt().toFloat()) }; drag = null }) { drag = it }
-              Btn(tr(R.string.plus_one, name), shown = "+1%") { step(1f) }
-              if (isPitch) Row {
-                Btn(tr(R.string.minus_fine, name, decimal(0.25f)), Modifier.weight(1f), shown = "-${decimal(0.25f)}%") { step(-0.25f) }
-                Btn(tr(R.string.plus_fine, name, decimal(0.25f)), Modifier.weight(1f), shown = "+${decimal(0.25f)}%") { step(0.25f) }
+              // Tuning mode moves by quarters. Normal mode moves by ones and lands on whole numbers.
+              val fine = isPitch && tuning
+              val size = if (fine) 0.25f else 1f
+              fun step(direction: Int) {
+                val next = ((if (fine) pct else pct.roundToInt().toFloat()) + direction * size).coerceIn(50f, 150f)
+                put(next); say(tr(R.string.name_percent, name, spoken(next)))
               }
-              Btn(if (isPitch) tr(R.string.reset_pitch) else tr(R.string.reset_speed), if (isPitch) Modifier.align(Alignment.End).padding(end = 4.dp) else Modifier, shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
+              Text("$name: $shown", Modifier.semantics { contentDescription = tr(R.string.name_percent, name, spoken(x)) })
+              Btn(if (fine) tr(R.string.minus_fine, name, decimal(size)) else tr(R.string.minus_one, name), shown = "-${decimal(size)}%") { step(-1) }
+              Slide(name, tr(R.string.percent_of, spoken(x)), value, 50f..150f, done = { drag?.let { put(it.roundToInt().toFloat()) }; drag = null }) { drag = it }
+              Btn(if (fine) tr(R.string.plus_fine, name, decimal(size)) else tr(R.string.plus_one, name), shown = "+${decimal(size)}%") { step(1) }
+              if (!isPitch) Btn(tr(R.string.reset_speed), shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
+              else Row(Modifier.fillMaxWidth()) {
+                Btn(tr(if (tuning) R.string.tuning_on else R.string.tuning_off), Modifier.weight(1f), pad = 2.dp,
+                  shown = tr(R.string.tune_short) + if (tuning) "*" else "") {
+                  tuning = !tuning
+                  Audio.prefs.edit().putBoolean("tuningMode", tuning).apply()
+                  say(tr(if (tuning) R.string.tuning_on else R.string.tuning_off))
+                }
+                Btn(tr(if (Audio.preserveFormants) R.string.speech_on else R.string.speech_off), Modifier.weight(1f), pad = 2.dp,
+                  shown = tr(R.string.speech_short) + if (Audio.preserveFormants) "*" else "") {
+                  val on = !Audio.preserveFormants
+                  Audio.useFormants(on)
+                  say(tr(if (on) R.string.speech_on else R.string.speech_off))
+                }
+                Btn(tr(R.string.reset_pitch), Modifier.weight(1f), pad = 2.dp, shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
+              }
             } }
-            }
-            val formants = tr(R.string.preserve_formants, tr(if (Audio.preserveFormants) R.string.on else R.string.off))
-            Btn(formants, Modifier.fillMaxWidth()) {
-              val on = !Audio.preserveFormants
-              Audio.useFormants(on)
-              say(tr(R.string.preserve_formants, tr(if (on) R.string.on else R.string.off)))
             }
           }
           else -> {
@@ -365,7 +377,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /** One persistent node for every button, so TalkBack focus stays put. */
-@Composable fun Btn(label: String, modifier: Modifier = Modifier, hold: (() -> Unit)? = null, shown: String = label, once: Boolean = false, onClick: () -> Unit) {
+@Composable fun Btn(label: String, modifier: Modifier = Modifier, hold: (() -> Unit)? = null, shown: String = label, once: Boolean = false, pad: androidx.compose.ui.unit.Dp = 8.dp, onClick: () -> Unit) {
   val source = remember { MutableInteractionSource() }
   val pressed by source.collectIsPressedAsState()
   var holding by remember { mutableStateOf(false) }
@@ -379,7 +391,7 @@ class MainActivity : ComponentActivity() {
     else Modifier.combinedClickable(source, LocalIndication.current, role = Role.Button,
       onLongClick = { repeatAction?.invoke(); holding = true }, onClick = onClick)
   Box(modifier.padding(2.dp).clip(MaterialTheme.shapes.medium).background(colors.primaryContainer).heightIn(min = 56.dp)
-    .asButton(label, hold, onClick).then(click).padding(8.dp), Alignment.Center) {
+    .asButton(label, hold, onClick).then(click).padding(horizontal = pad, vertical = 8.dp), Alignment.Center) {
     Text(shown, color = colors.onPrimaryContainer, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
   }
 }

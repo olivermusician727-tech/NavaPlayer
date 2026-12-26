@@ -290,5 +290,10 @@
   <string name="prop_contents">فایل‌ها: %1$d، پوشه‌ها: %2$d</string>
   <string name="minus_fine">%1$s %2$s درصد کمتر</string>
   <string name="plus_fine">%1$s %2$s درصد بیشتر</string>
-  <string name="preserve_formants">حفظ فرمانت (فقط برای گفتار): %1$s</string>
+  <string name="tuning_on">حالت کوک، روشن</string>
+  <string name="tuning_off">حالت کوک، خاموش</string>
+  <string name="speech_on">حالت گفتار، حفظ فرمانت، روشن</string>
+  <string name="speech_off">حالت گفتار، حفظ فرمانت، خاموش</string>
+  <string name="tune_short">کوک</string>
+  <string name="speech_short">گفتار</string>
 </resources>
