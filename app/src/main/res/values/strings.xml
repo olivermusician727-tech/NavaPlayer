@@ -292,8 +292,6 @@
   <string name="plus_fine">%1$s plus %2$s percent</string>
   <string name="tuning_on">Tuning mode, on</string>
   <string name="tuning_off">Tuning mode, off</string>
-  <string name="speech_on">Speech formant mode, on</string>
-  <string name="speech_off">Speech formant mode, off</string>
   <string name="tune_short">Tune</string>
-  <string name="speech_short">Speech</string>
+  <string name="developer_credit">Developer and owner of this project: amir_mahdi_niazi</string>
 </resources>

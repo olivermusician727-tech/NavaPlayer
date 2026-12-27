@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
             Btn(tr(R.string.tools), Modifier.fillMaxWidth()) { screen = "tools" }
             Btn(tr(R.string.settings), Modifier.fillMaxWidth()) { screen = "settings" }
             Btn(tr(R.string.help), Modifier.fillMaxWidth()) { screen = "help" }
+            Text(tr(R.string.developer_credit), Modifier.fillMaxWidth().padding(16.dp))
           }
           "lists" -> PlaylistManager(marked, { marked = it }, ::say) { u -> Audio.load(u, 0, true); screen = "main" }
           "tools" -> SleepTimer(::say)
@@ -242,7 +243,7 @@ class MainActivity : ComponentActivity() {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             fun set(speed: Float, pitch: Float) { Audio.setSpeedPitch(speed, pitch); tick++ }
             var tuning by remember { mutableStateOf(Audio.prefs.getBoolean("tuningMode", false)) }
-            for (isPitch in listOf(false, true)) key(isPitch) { Column(Modifier.weight(if (isPitch) 1.5f else 1f)) {
+            for (isPitch in listOf(false, true)) key(isPitch) { Column(Modifier.weight(1f)) {
               val pp = PlaybackParameters(Audio.speed, Audio.pitch); val name = if (isPitch) tr(R.string.pitch) else tr(R.string.speed)
               // Percent with two decimals, so that quarter steps survive.
               val pct = ((if (isPitch) pp.pitch else pp.speed) * 10000).roundToInt() / 100f
@@ -264,20 +265,16 @@ class MainActivity : ComponentActivity() {
               Slide(name, tr(R.string.percent_of, spoken(x)), value, 50f..150f, done = { drag?.let { put(it.roundToInt().toFloat()) }; drag = null }) { drag = it }
               Btn(if (fine) tr(R.string.plus_fine, name, decimal(size)) else tr(R.string.plus_one, name), shown = "+${decimal(size)}%") { step(1) }
               if (!isPitch) Btn(tr(R.string.reset_speed), shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
-              else Row(Modifier.fillMaxWidth()) {
-                Btn(tr(if (tuning) R.string.tuning_on else R.string.tuning_off), Modifier.weight(1f), pad = 2.dp,
-                  shown = tr(R.string.tune_short) + if (tuning) "*" else "") {
-                  tuning = !tuning
-                  Audio.prefs.edit().putBoolean("tuningMode", tuning).apply()
-                  say(tr(if (tuning) R.string.tuning_on else R.string.tuning_off))
+              else CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                // Left of Reset in every language.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                  Btn(tr(if (tuning) R.string.tuning_on else R.string.tuning_off), shown = tr(R.string.tune_short) + if (tuning) "*" else "") {
+                    tuning = !tuning
+                    Audio.prefs.edit().putBoolean("tuningMode", tuning).apply()
+                    say(tr(if (tuning) R.string.tuning_on else R.string.tuning_off))
+                  }
+                  Btn(tr(R.string.reset_pitch), shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
                 }
-                Btn(tr(if (Audio.preserveFormants) R.string.speech_on else R.string.speech_off), Modifier.weight(1f), pad = 2.dp,
-                  shown = tr(R.string.speech_short) + if (Audio.preserveFormants) "*" else "") {
-                  val on = !Audio.preserveFormants
-                  Audio.useFormants(on)
-                  say(tr(if (on) R.string.speech_on else R.string.speech_off))
-                }
-                Btn(tr(R.string.reset_pitch), Modifier.weight(1f), pad = 2.dp, shown = tr(R.string.reset)) { put(100f); say(tr(R.string.was_reset, name)) }
               }
             } }
             }
@@ -377,7 +374,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /** One persistent node for every button, so TalkBack focus stays put. */
-@Composable fun Btn(label: String, modifier: Modifier = Modifier, hold: (() -> Unit)? = null, shown: String = label, once: Boolean = false, pad: androidx.compose.ui.unit.Dp = 8.dp, onClick: () -> Unit) {
+@Composable fun Btn(label: String, modifier: Modifier = Modifier, hold: (() -> Unit)? = null, shown: String = label, once: Boolean = false, onClick: () -> Unit) {
   val source = remember { MutableInteractionSource() }
   val pressed by source.collectIsPressedAsState()
   var holding by remember { mutableStateOf(false) }
@@ -391,7 +388,7 @@ class MainActivity : ComponentActivity() {
     else Modifier.combinedClickable(source, LocalIndication.current, role = Role.Button,
       onLongClick = { repeatAction?.invoke(); holding = true }, onClick = onClick)
   Box(modifier.padding(2.dp).clip(MaterialTheme.shapes.medium).background(colors.primaryContainer).heightIn(min = 56.dp)
-    .asButton(label, hold, onClick).then(click).padding(horizontal = pad, vertical = 8.dp), Alignment.Center) {
+    .asButton(label, hold, onClick).then(click).padding(8.dp), Alignment.Center) {
     Text(shown, color = colors.onPrimaryContainer, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
   }
 }
